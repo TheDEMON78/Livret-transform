@@ -543,6 +543,7 @@
       case "quadrillage":
       case "quadrillageColore":
       case "points":
+      case "croisillons":
         return t.interligne;
       case "seyes":
       case "seyesGrille":
@@ -577,7 +578,8 @@
       case "lignes":
       case "quadrillage":
       case "quadrillageColore":
-      case "points": {
+      case "points":
+      case "croisillons": {
         const k = Math.max(0, Math.round(rel / t.interligne));
         return area.y + k * t.interligne;
       }
@@ -661,10 +663,11 @@
 
   function renderTextNode(root, t) {
     const spacing = lineSpacing();
+    const size = defaultTextSize();
     const el = svgEl("text", {
       x: round(t.x),
-      y: round(t.y + t.size),
-      "font-size": t.size,
+      y: round(t.line),
+      "font-size": size,
       fill: t.color,
       "font-family": "-apple-system, Helvetica, Arial, sans-serif",
       "data-text-id": t.id,
@@ -979,7 +982,7 @@
       } else {
         selectText(id);
         const textObj = state.texts.find((t) => t.id === id);
-        dragState = { id, startClientX: e.clientX, startClientY: e.clientY, startX: textObj.x, startY: textObj.y, scale: clientToMm(e.clientX, e.clientY).scale };
+        dragState = { id, startClientX: e.clientX, startClientY: e.clientY, startX: textObj.x, startLine: textObj.line, scale: clientToMm(e.clientX, e.clientY).scale };
       }
       e.preventDefault();
       return;
@@ -988,10 +991,9 @@
     if (textMode) {
       e.preventDefault();
       const { x, y } = clientToMm(e.clientX, e.clientY);
-      const size = defaultTextSize();
       const { area } = computeLayout();
       const lineY = nearestLineY(y, area);
-      const obj = { id: `t${++textIdCounter}`, x, y: lineY - size, text: "", size, color: "#1a1a2e" };
+      const obj = { id: `t${++textIdCounter}`, x, line: lineY, text: "", color: "#1a1a2e" };
       state.texts.push(obj);
       render();
       openEditor(obj.id, true);
@@ -1007,7 +1009,7 @@
     const textObj = state.texts.find((t) => t.id === dragState.id);
     if (!textObj) return;
     textObj.x = Math.max(0, dragState.startX + dx);
-    textObj.y = Math.max(0, dragState.startY + dy);
+    textObj.line = Math.max(0, dragState.startLine + dy);
     render();
     positionDeleteButton(dragState.id);
   });
@@ -1017,8 +1019,7 @@
       const textObj = state.texts.find((t) => t.id === dragState.id);
       if (textObj) {
         const { area } = computeLayout();
-        const lineY = nearestLineY(textObj.y + textObj.size, area);
-        textObj.y = lineY - textObj.size;
+        textObj.line = nearestLineY(textObj.line, area);
         render();
         positionDeleteButton(dragState.id);
       }
@@ -1052,7 +1053,7 @@
   function positionDeleteButton(id) {
     const textObj = state.texts.find((t) => t.id === id);
     if (!textObj) return;
-    const pos = mmToClient(textObj.x, textObj.y);
+    const pos = mmToClient(textObj.x, textObj.line - defaultTextSize());
     deleteBtn.style.left = `${pos.left - 24}px`;
     deleteBtn.style.top = `${pos.top - 8}px`;
   }
@@ -1063,10 +1064,11 @@
     editingTextId = id;
     deselectText();
 
-    const pos = mmToClient(textObj.x, textObj.y);
+    const size = defaultTextSize();
+    const pos = mmToClient(textObj.x, textObj.line - size);
     editor.style.left = `${pos.left}px`;
     editor.style.top = `${pos.top}px`;
-    editor.style.fontSize = `${textObj.size * pos.scale}px`;
+    editor.style.fontSize = `${size * pos.scale}px`;
     editor.style.lineHeight = `${lineSpacing() * pos.scale}px`;
     editor.style.color = textObj.color;
     editor.value = textObj.text;
@@ -1079,7 +1081,7 @@
   function positionEditor(id) {
     const textObj = state.texts.find((t) => t.id === id);
     if (!textObj) return;
-    const pos = mmToClient(textObj.x, textObj.y);
+    const pos = mmToClient(textObj.x, textObj.line - defaultTextSize());
     editor.style.left = `${pos.left}px`;
     editor.style.top = `${pos.top}px`;
   }
@@ -1154,6 +1156,15 @@
     document.getElementById("page-comments").checked = state.page.comments;
   }
 
+  // Links created before text size/position tracked the current ruling
+  // live stored a fixed {y, size} per text (baseline = y + size). Convert
+  // those to the {line} shape so old links still render correctly.
+  function normalizeText(t) {
+    if (typeof t.line === "number") return t;
+    const line = (t.y || 0) + (t.size || defaultTextSize());
+    return { id: t.id, x: t.x, line, text: t.text, color: t.color };
+  }
+
   function loadFromLink() {
     const params = new URLSearchParams(location.search);
     const encoded = params.get("papeterie");
@@ -1163,7 +1174,7 @@
       state.typeId = payload.typeId;
       state.trame = Object.assign(cloneDefaults(payload.typeId), payload.trame);
       state.page = Object.assign(state.page, payload.page);
-      state.texts = Array.isArray(payload.texts) ? payload.texts : [];
+      state.texts = Array.isArray(payload.texts) ? payload.texts.map(normalizeText) : [];
       refreshControlsFromState();
       const papTab = document.querySelector('.tool-tab[data-tool="papeterie"]');
       if (papTab) papTab.click();
